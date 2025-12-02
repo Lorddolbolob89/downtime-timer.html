@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Секундомер простоя сотрудников</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            background: #f0f2f5;
+        }
+        h1 {
+            text-align: center;
+            color: #2c3e50;
+            margin-bottom: 8px;
+        }
+        .subtitle {
+            text-align: center;
+            font-size: 18px;
+            color: #555;
+            margin-bottom: 30px;
+        }
+        .columns {
+            display: grid;
+            grid-template-columns: 1fr 1fr;  /* две колонки */
+            gap: 20px;
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        .employee {
+            display: flex;
+            align-items: center;
+            padding: 14px;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.08);
+        }
+        .employee span {
+            width: 230px;
+            font-weight: bold;
+            font-size: 17px;
+        }
+        .timer {
+            width: 120px;
+            text-align: center;
+            font-size: 24px;
+            font-weight: bold;
+            color: #e74c3c;
+        }
+        button {
+            margin-left: 15px;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 8px;
+            color: white;
+            font-weight: bold;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        .start { background: #27ae60; }
+        .stop  { background: #c0392b; }
+        .reset { background: #e67e22; }
+        button:hover { opacity: 0.9; transform: scale(1.05); }
+
+        #saveTable {
+            display: block;
+            margin: 50px auto;
+            padding: 16px 50px;
+            font-size: 20px;
+            background: #3498db;
+            color: white;
+            border: none;
+            border-radius: 12px;
+            cursor: pointer;
+        }
+
+        /* На маленьких экранах — одна колонка */
+        @media (max-width: 1000px) {
+            .columns { grid-template-columns: 1fr; }
+        }
+    </style>
+    <!-- Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js"></script>
+</head>
+<body>
+
+    <h1>Секундомер простоя сотрудников</h1>
+    <p class="subtitle">
+        Нажмите <b>Start</b> когда сотрудник подошёл за помощью • <b>Stop</b> когда вернулся к работе на ТСД
+    </p>
+
+    <div class="columns" id="employees"></div>
+
+    <button id="saveTable" onclick="saveTable()">Скачать таблицу за сегодня (CSV)</button>
+
+    <script>
+        const firebaseConfig = {
+  apiKey: "AIzaSyAWJLZilBh4HaGXx36kR7p4EbJ3H09JT5w",
+  authDomain: "prostoywms.firebaseapp.com",
+  databaseURL: "https://prostoywms-default-rtdb.firebaseio.com",
+  projectId: "prostoywms",
+  storageBucket: "prostoywms.firebasestorage.app",
+  messagingSenderId: "1039349731902",
+  appId: "1:1039349731902:web:1826af21b8b87f1880776f",
+  measurementId: "G-EQYMP848VQ"
+};
+
+        const app = firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+
+        const staff = [
+            "Анна Боровик",
+            "Білицька Яна",
+            "Боровик Надя",
+            "Волощук Оксана",
+            "Губа Іван",
+            "Дорошенко Влад",
+            "Златнікова Інна",
+            "Зорін Д",
+            "Зощенко Вікторія",
+            "Зубко Саша",
+            "Котелевець Олена",
+            "Таня Олійник",
+            "Тимоненко С",
+            "Тутик Олександр",
+            "Юдин Олег",
+            "Ярослав Сполохов",
+            "Суткова Анстасия"
+        ];
+
+        let timers = {};
+        let currentDate = getToday();
+
+        const container = document.getElementById('employees');
+        const leftColumn = document.createElement('div');
+        const rightColumn = document.createElement('div');
+
+        // Создаём интерфейс и инициализируем таймеры
+        staff.forEach((name, index) => {
+            const id = "emp_" + btoa(unescape(encodeURIComponent(name))).slice(0,20);
+            timers[id] = { total: 0, startTime: null, running: false, interval: null };
+
+            const div = document.createElement('div');
+            div.className = 'employee';
+            div.innerHTML = `
+                <span>${name}</span>
+                <div class="timer" id="timer-${id}">00:00:00</div>
+                <button class="start" onclick="toggleTimer('${id}', this)">Start</button>
+                <button class="reset" onclick="resetTimer('${id}')">Обнулить</button>
+            `;
+
+            if (index % 2 === 0) leftColumn.appendChild(div);
+            else rightColumn.appendChild(div);
+        });
+
+        container.appendChild(leftColumn);
+        container.appendChild(rightColumn);
+
+        function formatTime(ms) {
+            const s = Math.floor(ms / 1000);
+            const h = Math.floor(s / 3600);
+            const m = Math.floor((s % 3600) / 60);
+            const sec = s % 60;
+            return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+        }
+
+        function getToday() {
+            return new Date().toISOString().slice(0,10);
+        }
+
+        // Загрузка данных из Firebase
+        function loadAll() {
+            const dateRef = db.ref('date');
+            dateRef.on('value', snap => {
+                const savedDate = snap.val();
+                if (savedDate !== currentDate) {
+                    resetAll(); // Автообнуление при смене дня
+                    db.ref('date').set(currentDate);
+                }
+            });
+
+            Object.keys(timers).forEach(id => {
+                const ref = db.ref(`timers/${currentDate}/${id}`);
+                ref.on('value', snap => {
+                    const data = snap.val();
+                    if (data) {
+                        timers[id].total = data.total || 0;
+                        timers[id].running = data.running || false;
+                        if (timers[id].running) {
+                            timers[id].startTime = Date.now() - (data.offset || 0);
+                            startInterval(id);
+                            const btn = document.querySelector(`button[onclick="toggleTimer('${id}', this)"]`);
+                            if (btn) { btn.textContent = 'Stop'; btn.className = 'stop'; }
+                        }
+                        updateDisplay(id);
+                    }
+                });
+            });
+        }
+
+        function updateDisplay(id) {
+            const el = document.getElementById(`timer-${id}`);
+            if (!el) return;
+            const add = timers[id].running ? (Date.now() - timers[id].startTime) : 0;
+            el.textContent = formatTime(timers[id].total + add);
+        }
+
+        function startInterval(id) {
+            clearInterval(timers[id].interval);
+            timers[id].interval = setInterval(() => updateDisplay(id), 500);
+        }
+
+        window.toggleTimer = function(id, btn) {
+            const ref = db.ref(`timers/${currentDate}/${id}`);
+            if (timers[id].running) {
+                // Stop
+                timers[id].total += Date.now() - timers[id].startTime;
+                timers[id].running = false;
+                clearInterval(timers[id].interval);
+                ref.set({ total: timers[id].total, running: false, offset: 0 });
+                btn.textContent = 'Start';
+                btn.className = 'start';
+            } else {
+                // Start
+                timers[id].startTime = Date.now();
+                timers[id].running = true;
+                startInterval(id);
+                ref.set({ total: timers[id].total, running: true, offset: Date.now() - timers[id].startTime });
+                btn.textContent = 'Stop';
+                btn.className = 'stop';
+            }
+            updateDisplay(id);
+        };
+
+        window.resetTimer = function(id) {
+            if (!confirm('Обнулить таймер для этого сотрудника?')) return;
+            const ref = db.ref(`timers/${currentDate}/${id}`);
+            clearInterval(timers[id].interval);
+            timers[id] = { total: 0, startTime: null, running: false, interval: null };
+            ref.set({ total: 0, running: false, offset: 0 });
+            updateDisplay(id);
+            const btn = document.querySelector(`button[onclick="toggleTimer('${id}', this)"]`);
+            if (btn) { btn.textContent = 'Start'; btn.className = 'start'; }
+        };
+
+        function resetAll() {
+            Object.keys(timers).forEach(id => resetTimer(id));
+        }
+
+        function saveTable() {
+            let csv = '\uFEFFСотрудник;Время простоя;Дата\n';
+            const today = getToday();
+            staff.forEach(name => {
+                const id = "emp_" + btoa(unescape(encodeURIComponent(name))).slice(0,20);
+                const add = timers[id].running ? (Date.now() - timers[id].startTime) : 0;
+                csv += `${name};${formatTime(timers[id].total + add)};${today}\n`;
+            });
+            const blob = new Blob([csv], {type: 'text/csv;charset=utf-8'});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Простой_сотрудников_${today}.csv`;
+            a.click();
+        }
+
+        // Запуск
+        loadAll();
+        setInterval(() => Object.keys(timers).forEach(id => timers[id].running && updateDisplay(id)), 1000); // Частое обновление для синхрона
+    </script>
+</body>
+</html>
